@@ -108,7 +108,7 @@ colors live in `THEME` at the top of `public/client.js` and in the `:root` varia
 
 ## Controls
 
-WASD move · shift sprint · space jump · C crouch · mouse look · LMB use item · 1–8 / wheel pick item · E interact / ride · **K make a mod** · enter chat · tab players · esc menu
+WASD move · shift sprint · space jump · C crouch · mouse look · LMB use item · 1–8 / wheel pick item · E interact / ride · V first/third person · **K make a mod** · enter chat · tab players · esc menu
 
 ## How a mod gets built
 

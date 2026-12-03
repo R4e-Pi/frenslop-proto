@@ -454,6 +454,7 @@ function updateTarget() {
     for (const rec of ents.values()) if (rec.data.prompt) meshes.push(...rec.group.children);
     if (meshes.length) {
       ray.setFromCamera({ x: 0, y: 0 }, camera);
+      ray.near = view.dist; ray.far = view.dist + 5; // within 5 m of you, not of the camera
       const hit = ray.intersectObjects(meshes, false)[0];
       if (hit) { const rec = ents.get(hit.object.userData.eid); if (rec) target = { id: rec.data.id, prompt: rec.data.prompt }; }
     }
@@ -631,6 +632,7 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyK') { e.preventDefault(); setMode('mods'); document.exitPointerLock(); return; }
   if (e.code === 'Enter') { e.preventDefault(); setMode('chat'); document.exitPointerLock(); return; }
   if (e.code === 'KeyE' && target) { send({ t: 'interact', id: target.id }); return; }
+  if (e.code === 'KeyV') { view.third = !view.third; store.set('view', view.third ? 'third' : 'first'); return; }
   if (/^Digit[1-8]$/.test(e.code)) { const n = +e.code.slice(5) - 1; if (items[n]) { slot = n; renderHotbar(); } return; }
   keys.add(e.code);
 });
@@ -687,6 +689,63 @@ renderHotbar();
 
 const clock = new THREE.Clock();
 let frames = 0;
+// ---------------------------------------------------------------- third-person camera (V toggles first person)
+const view = { third: store.get('view') !== 'first', dist: 0 };
+const camRay = new THREE.Raycaster();
+const _f = new THREE.Vector3(), _back = new THREE.Vector3(), _piv = new THREE.Vector3();
+let selfRec = null, selfKey = '';
+function placeHeld() {
+  // first person: item floats bottom-right of the view; third person: in the mannequin's right hand
+  if (view.third && selfRec) {
+    if (held.parent !== selfRec.group) { selfRec.group.add(held); held.position.set(0.3, 1.0, -0.32); held.scale.setScalar(0.3); held.material.depthTest = true; }
+  } else if (held.parent !== camera) {
+    camera.add(held); held.position.set(0.5, -0.36, -0.9); held.scale.setScalar(0.2); held.material.depthTest = false;
+  }
+}
+function updateSelf() {
+  // your own mannequin, in the same colour other players see you in (hue of name + id)
+  const key = me.name + '|' + (me.id ?? '');
+  if (key !== selfKey) {
+    if (selfRec) { selfRec.group.remove(held); scene.remove(selfRec.group); }
+    selfRec = makeAvatar(me.id ?? '', me.name);
+    selfRec.group.remove(selfRec.group.children[1]); // no name tag over your own head
+    selfKey = key;
+  }
+  const g = selfRec.group;
+  g.visible = view.third && !drive;
+  g.position.copy(me.pos);
+  g.rotation.y = me.yaw;
+  g.scale.y = me.crouch ? 0.65 : 1;
+  placeHeld();
+}
+function solidMeshes() {
+  const out = [];
+  for (const [id, rec] of ents) {
+    if (id === drive?.id || rec.data.solid === false || !rec.group.visible) continue;
+    if (rec.group.position.distanceToSquared(me.pos) > 60 * 60) continue;
+    out.push(...rec.group.children);
+  }
+  return out;
+}
+function placeCamera(dt) {
+  const base = drive ? ents.get(drive.id)?.group.position ?? me.pos : me.pos;
+  _piv.set(base.x, base.y + (drive ? 1.75 : me.crouch ? 1.0 : 1.6), base.z);
+  camera.rotation.set(me.pitch, me.yaw, 0, 'YXZ');
+  if (!view.third) { camera.position.copy(_piv); view.dist = 0; return; }
+  _f.set(-Math.sin(me.yaw) * Math.cos(me.pitch), Math.sin(me.pitch), -Math.cos(me.yaw) * Math.cos(me.pitch));
+  if (!drive) _piv.x += Math.cos(me.yaw) * 0.65, _piv.z -= Math.sin(me.yaw) * 0.65; // over the right shoulder
+  let want = drive ? 6 : 3.2;
+  // pull in when something solid sits between the player and the camera
+  camRay.set(_piv, _back.copy(_f).negate());
+  camRay.far = want + 0.3;
+  const hit = camRay.intersectObjects(solidMeshes(), false)[0];
+  if (hit) want = Math.max(0.4, hit.distance - 0.3);
+  // snap in at once (never see through a wall), ease back out
+  view.dist = want < view.dist ? want : view.dist + (want - view.dist) * (1 - Math.exp(-dt * 6));
+  camera.position.copy(_piv).addScaledVector(_f, -view.dist);
+  if (camera.position.y < 0.2) camera.position.y = 0.2;
+}
+
 setInterval(() => { window.__fps = frames; frames = 0; }, 1000);
 function frame() {
   // fixed 60 Hz physics steps so game time keeps pace with real time even at low fps
@@ -697,7 +756,8 @@ function frame() {
     stepPlayer(h);
   }
   frames++;
-  camera.rotation.set(me.pitch, me.yaw, 0, 'YXZ');
+  updateSelf();
+  placeCamera(dt);
   const k = 1 - Math.exp(-dt * 12);
   for (const o of others.values()) {
     o.group.position.lerp(o.tp, k);
@@ -714,4 +774,4 @@ function frame() {
 frame();
 
 // debug/automation hook (used by the headless demo script)
-window.__game = { me, ents, send, setMode, keys, get items() { return items; }, set slot(v) { slot = v; renderHotbar(); }, get mode() { return mode; } };
+window.__game = { me, ents, view, send, setMode, keys, get items() { return items; }, set slot(v) { slot = v; renderHotbar(); }, get mode() { return mode; } };
